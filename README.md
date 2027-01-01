@@ -21,7 +21,11 @@
 - 📄 **Pages** — add, rename and delete pages inside a notebook, with a page list in the sidebar
 - 🖊️ **Pen-tab friendly** — full Excalidraw canvas: freehand writing with pressure, shapes, arrows, text, images, perfect for solving questions and drawing circuit/block diagrams
 - 💾 **Autosave** — every stroke is saved to your browser's local storage within a second; reload or close the tab, your notes are still there
-- 📐 **Page templates** — Blank, Lined (with margin line), Grid and Dotted paper backgrounds, switchable per page
+- 📐 **Page templates** — Blank, Lined narrow / normal / wide, Grid small / normal / large, Dotted, Cornell, Two-column and Dark page, with a visual picker, switchable per page
+- 🖊️ **Quick pen bar** — floating bar with extra-thin to thick pen sizes, 5 colours, eraser, hand and select tools, so you don't need Excalidraw's big settings panel while writing
+- 📱 **Tablet friendly** — hide the sidebar for a full-width page (auto-hidden on narrow screens), fullscreen mode, and a Fit-page button
+- 💾 **Backup & restore** — download all notebooks as one JSON file and import it on another device (replace or merge)
+- 📕 **Import PDF** — bring in a class PDF (up to 30 pages); each page becomes a notebook page you can write on top of
 - 🔍 **Search** — find notebooks and pages by name, or by any text you typed on a page
 - 🖼️ **Export page as PNG** — one click, ready to share
 - 📕 **Export notebook as PDF** — every page becomes one A4 page in a single PDF
@@ -61,6 +65,7 @@ The `dist/` folder is fully static — drop it on GitHub Pages, Netlify, Vercel 
 | [@excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) | The drawing/writing canvas |
 | [jsPDF](https://github.com/parallax/jsPDF) | Notebook PDF export |
 | localStorage | Autosave of notebooks, pages and scenes |
+| [pdf.js](https://mozilla.github.io/pdf.js/) | Rendering imported PDFs to page images |
 
 ## 🙏 Credit & license
 
