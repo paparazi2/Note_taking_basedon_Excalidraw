@@ -1,0 +1,26 @@
+{
+  "name": "excalinotes",
+  "version": "1.0.0",
+  "description": "ExcaliNotes — a daily-use notes app built on Excalidraw. Notebooks, pages, pen-friendly writing, autosave, PNG/PDF export.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
+    "jspdf": "^4.2.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6"
+  },
+  "type": "module"
+}
