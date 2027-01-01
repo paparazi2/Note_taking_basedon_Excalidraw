@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Excalidraw, exportToBlob, restore } from "@excalidraw/excalidraw";
 import { jsPDF } from "jspdf";
 
 const STORE_KEY = "excalinotes-v1";
@@ -66,6 +66,8 @@ function templateScene(kind) {
         status: "saved",
         scale: [1, 1],
         crop: null,
+        customData: null,
+        index: "a0",
       },
     ],
     files: {
@@ -90,12 +92,39 @@ function seedData() {
   return { notebooks: [nb], activeNotebook: nb.id, activePage: nb.pages[0].id };
 }
 
+
+/* Only persist a small, safe slice of appState. Saving the whole appState
+   stored transient flags like isLoading:true, which made the next load
+   stick on "Loading scene..." and render blank. */
+const APPSTATE_KEYS = [
+  "viewBackgroundColor", "theme", "currentItemFontFamily", "currentItemFontSize",
+  "currentItemStrokeColor", "currentItemBackgroundColor", "currentItemFillStyle",
+  "currentItemStrokeWidth", "currentItemStrokeStyle", "currentItemRoughness",
+  "currentItemOpacity", "scrollX", "scrollY", "zoom", "gridSize",
+];
+function sanitizeAppState(appState) {
+  const out = { viewBackgroundColor: "#ffffff" };
+  if (appState) for (const k of APPSTATE_KEYS) if (appState[k] !== undefined) out[k] = appState[k];
+  return out;
+}
+function normalizeScene(scene) {
+  return {
+    elements: Array.isArray(scene?.elements) ? scene.elements : [],
+    appState: sanitizeAppState(scene?.appState),
+    files: scene?.files && typeof scene.files === "object" ? scene.files : {},
+  };
+}
+
 function loadData() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      if (d.notebooks?.length) return d;
+      if (d.notebooks?.length) {
+        // Repair scenes saved by older builds (bad appState, missing fields).
+        for (const nb of d.notebooks) for (const pg of nb.pages || []) pg.scene = normalizeScene(pg.scene);
+        return d;
+      }
     }
   } catch {}
   return seedData();
@@ -120,8 +149,7 @@ export default function App() {
   const notebook = data.notebooks.find((n) => n.id === data.activeNotebook) || data.notebooks[0];
   const page = notebook?.pages.find((p) => p.id === data.activePage) || notebook?.pages[0];
 
-  /* autosave whole store (debounced) */
-  useEffect(() => {
+  const persist = useCallback(() => {
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       try {
@@ -131,9 +159,18 @@ export default function App() {
         console.warn("Autosave failed (storage full?)", e);
       }
     }, 600);
-  }, [data]);
+  }, []);
 
-  const update = (fn) => setData((d) => fn(structuredClone(d)));
+  /* autosave whole store (debounced) */
+  useEffect(() => { persist(); }, [data, persist]);
+
+  // Clone from dataRef so canvas edits held only in the ref are not lost.
+  const update = (fn) =>
+    setData(() => {
+      const d = fn(structuredClone(dataRef.current));
+      dataRef.current = d;
+      return d;
+    });
 
   /* ----- notebooks ----- */
   const addNotebook = () => {
@@ -209,19 +246,22 @@ export default function App() {
     });
   };
 
-  /* ----- canvas change -> save scene into store ----- */
-  const onCanvasChange = (elements, appState, files) => {
-    if (!page) return;
-    const { collaborators, ...restAppState } = appState;
-    setData((d) => {
-      const nb = d.notebooks.find((n) => n.id === d.activeNotebook);
-      const p = nb?.pages.find((x) => x.id === d.activePage);
-      if (!p) return d;
-      p.scene = { elements, appState: restAppState, files };
-      p.updated = Date.now();
-      return { ...d };
-    });
-  };
+  /* ----- canvas change -> ref + debounced persist only -----
+     Excalidraw fires onChange on mount and on every pointer move.
+     Calling setData here re-rendered the whole app (incl. Excalidraw with a
+     fresh initialData object) on every change -> render loop -> blank page.
+     So: write into the ref, persist debounced, never setState. */
+  const onCanvasChange = useCallback((elements, appState, files) => {
+    const d = dataRef.current;
+    const nb = d.notebooks.find((n) => n.id === d.activeNotebook);
+    const p = nb?.pages.find((x) => x.id === d.activePage);
+    if (!p) return;
+    p.scene = { elements, appState: sanitizeAppState(appState), files };
+    p.updated = Date.now();
+    persist();
+  }, [persist]);
+
+  const setApi = useCallback((api) => { apiRef.current = api; }, []);
 
   /* ----- export ----- */
   const sceneToPngBlob = (scene) =>
@@ -232,8 +272,12 @@ export default function App() {
       mimeType: "image/png",
     });
 
+  const latestNotebook = () =>
+    dataRef.current.notebooks.find((n) => n.id === notebook.id) || notebook;
+
   const exportPng = async () => {
-    const blob = await sceneToPngBlob(page.scene);
+    const pg = latestNotebook().pages.find((x) => x.id === page.id) || page;
+    const blob = await sceneToPngBlob(normalizeScene(pg.scene));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${notebook.name} - ${page.title}.png`;
@@ -243,8 +287,9 @@ export default function App() {
 
   const exportPdf = async () => {
     const pdf = new jsPDF({ unit: "mm", format: "a4" });
-    for (let i = 0; i < notebook.pages.length; i++) {
-      const blob = await sceneToPngBlob(notebook.pages[i].scene);
+    const pages = latestNotebook().pages;
+    for (let i = 0; i < pages.length; i++) {
+      const blob = await sceneToPngBlob(normalizeScene(pages[i].scene));
       const url = await new Promise((res) => {
         const r = new FileReader();
         r.onload = () => res(r.result);
@@ -266,6 +311,26 @@ export default function App() {
         nb.pages.some((p) => p.title.toLowerCase().includes(q) || pageText(p).includes(q))
     );
   }, [data, q]);
+
+  const initialData = useMemo(() => {
+    if (!page) return null;
+    const scene = normalizeScene(
+      dataRef.current.notebooks
+        .find((n) => n.id === notebook?.id)
+        ?.pages.find((x) => x.id === page.id)?.scene || page.scene
+    );
+    try {
+      // restore() validates/normalizes elements (incl. the template image),
+      // appState and files for this Excalidraw version.
+      const restored = restore(scene, null, null, { refreshDimensions: false });
+      return { ...restored, scrollToContent: true };
+    } catch (e) {
+      console.warn("Scene restore failed, using raw scene", e);
+      return { ...scene, appState: { ...scene.appState, collaborators: new Map() }, scrollToContent: true };
+    }
+    // Recompute only when switching page, never on canvas edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page?.id]);
 
   if (!notebook || !page) return <div className="empty">Loading…</div>;
 
@@ -359,13 +424,8 @@ export default function App() {
         <div className="canvas">
           <Excalidraw
             key={page.id}
-            excalidrawAPI={(api) => (apiRef.current = api)}
-            initialData={{
-              elements: page.scene.elements,
-              appState: { ...page.scene.appState, collaborators: new Map() },
-              files: page.scene.files,
-              scrollToContent: true,
-            }}
+            excalidrawAPI={setApi}
+            initialData={initialData}
             onChange={onCanvasChange}
           />
         </div>
