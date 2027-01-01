@@ -47,3 +47,69 @@ html, body, #root { height: 100%; margin: 0; font-family: system-ui, -apple-syst
 @media (max-width: 760px) {
   .sidebar { width: 190px; flex-basis: 190px; }
 }
+
+/* --- collapsible sidebar --- */
+.sidebar.hidden { display: none; }
+.brand { display: flex; justify-content: space-between; align-items: center; }
+.icon-btn { background: transparent; border: 0; color: #c6ccd8; cursor: pointer; font-size: 16px; padding: 4px 8px; border-radius: 6px; }
+.icon-btn:hover { background: #333a48; }
+.side-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.side-actions button {
+  flex: 1 1 auto; padding: 8px 6px; border-radius: 8px; border: 1px solid #333a48;
+  background: #22262f; color: #e8eaf0; cursor: pointer; font-size: 12px; white-space: nowrap;
+}
+.side-actions button:hover { background: #2c3240; }
+
+/* --- template picker --- */
+.tpl-wrap { position: relative; }
+.tpl-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; width: 330px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px;
+  background: #fff; border: 1px solid #d8dce6; border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0,0,0,.18);
+}
+.tpl-menu button {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 8px 4px; font-size: 12px;
+}
+.tpl-menu button.active { border-color: #6965db; background: #efeeff; }
+.tpl-thumb { width: 56px; height: 74px; border: 1px solid #c9cedb; border-radius: 4px; background: #fff; }
+.tpl-lined, .tpl-lined-narrow, .tpl-lined-wide, .tpl-cornell, .tpl-two-column {
+  background: repeating-linear-gradient(#fff, #fff 9px, #c9d4e8 10px);
+}
+.tpl-lined-narrow { background: repeating-linear-gradient(#fff, #fff 6px, #c9d4e8 7px); }
+.tpl-lined-wide { background: repeating-linear-gradient(#fff, #fff 14px, #c9d4e8 15px); }
+.tpl-grid, .tpl-grid-small, .tpl-grid-large {
+  background:
+    repeating-linear-gradient(#fff, #fff 9px, #c9d4e8 10px),
+    repeating-linear-gradient(90deg, #fff, #fff 9px, #c9d4e8 10px);
+  background-blend-mode: multiply;
+}
+.tpl-grid-small { background-size: 7px 7px; }
+.tpl-grid-large { background-size: 16px 16px; }
+.tpl-dotted { background: radial-gradient(#a9bcd8 1.4px, #fff 1.5px); background-size: 10px 10px; }
+.tpl-dark { background: repeating-linear-gradient(#14181f, #14181f 9px, #3a4356 10px); }
+
+/* --- quick pen bar --- */
+.canvas { position: relative; }
+.penbar {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 40;
+  display: flex; align-items: center; gap: 4px; padding: 6px 10px;
+  background: rgba(255,255,255,.95); border: 1px solid #d8dce6; border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.16);
+}
+.penbar button {
+  width: 40px; height: 40px; border-radius: 50%; border: 1px solid transparent;
+  background: transparent; cursor: pointer; font-size: 17px;
+  display: flex; align-items: center; justify-content: center;
+}
+.penbar button:hover { background: #eceef4; }
+.penbar button.active { background: #e3e1ff; border-color: #6965db; }
+.pen-dot { border-radius: 50%; background: #1e1e1e; display: block; }
+.color-dot { width: 20px; height: 20px; border-radius: 50%; display: block; border: 1px solid rgba(0,0,0,.15); }
+.pen-sep { width: 1px; height: 26px; background: #d8dce6; margin: 0 3px; }
+
+/* --- make Excalidraw's own left panel less intrusive on tablets --- */
+.excalidraw .App-menu__left {
+  transform: scale(.85); transform-origin: top left; opacity: .94;
+}

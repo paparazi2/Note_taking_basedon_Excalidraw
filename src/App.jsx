@@ -9,22 +9,54 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
 const PAGE_W = 1400;
 const PAGE_H = 1980; // ~A4 ratio
 
+const TEMPLATES = [
+  { kind: "blank", label: "Blank" },
+  { kind: "lined-narrow", label: "Lined narrow" },
+  { kind: "lined", label: "Lined" },
+  { kind: "lined-wide", label: "Lined wide" },
+  { kind: "grid-small", label: "Grid small" },
+  { kind: "grid", label: "Grid" },
+  { kind: "grid-large", label: "Grid large" },
+  { kind: "dotted", label: "Dotted" },
+  { kind: "cornell", label: "Cornell" },
+  { kind: "two-column", label: "Two column" },
+  { kind: "dark", label: "Dark page" },
+];
+
 function templateSvg(kind) {
-  const line = "#c9d4e8";
-  let body = `<rect width="${PAGE_W}" height="${PAGE_H}" fill="#ffffff"/>`;
-  if (kind === "lined") {
-    for (let y = 120; y < PAGE_H - 40; y += 56)
-      body += `<line x1="60" y1="${y}" x2="${PAGE_W - 60}" y2="${y}" stroke="${line}" stroke-width="2"/>`;
-    body += `<line x1="110" y1="0" x2="110" y2="${PAGE_H}" stroke="#f3b8b8" stroke-width="2"/>`;
-  } else if (kind === "grid") {
-    for (let x = 40; x < PAGE_W; x += 40)
+  const dark = kind === "dark";
+  const line = dark ? "#3a4356" : "#c9d4e8";
+  let body = `<rect width="${PAGE_W}" height="${PAGE_H}" fill="${dark ? "#14181f" : "#ffffff"}"/>`;
+  const ruled = (step, x1 = 60, x2 = PAGE_W - 60, margin = true) => {
+    for (let y = 120; y < PAGE_H - 40; y += step)
+      body += `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${line}" stroke-width="2"/>`;
+    if (margin) body += `<line x1="110" y1="0" x2="110" y2="${PAGE_H}" stroke="${dark ? "#5a3a3a" : "#f3b8b8"}" stroke-width="2"/>`;
+  };
+  const grid = (step) => {
+    for (let x = step; x < PAGE_W; x += step)
       body += `<line x1="${x}" y1="0" x2="${x}" y2="${PAGE_H}" stroke="${line}" stroke-width="1"/>`;
-    for (let y = 40; y < PAGE_H; y += 40)
+    for (let y = step; y < PAGE_H; y += step)
       body += `<line x1="0" y1="${y}" x2="${PAGE_W}" y2="${y}" stroke="${line}" stroke-width="1"/>`;
-  } else if (kind === "dotted") {
+  };
+  if (kind === "lined") ruled(56);
+  else if (kind === "lined-narrow") ruled(40);
+  else if (kind === "lined-wide") ruled(76);
+  else if (kind === "dark") ruled(56);
+  else if (kind === "grid") grid(40);
+  else if (kind === "grid-small") grid(28);
+  else if (kind === "grid-large") grid(68);
+  else if (kind === "dotted") {
     for (let x = 60; x < PAGE_W; x += 48)
       for (let y = 60; y < PAGE_H; y += 48)
         body += `<circle cx="${x}" cy="${y}" r="3" fill="#a9bcd8"/>`;
+  } else if (kind === "cornell") {
+    ruled(56, 430, PAGE_W - 60, false);
+    body += `<line x1="400" y1="0" x2="400" y2="${PAGE_H - 320}" stroke="#8fa8cc" stroke-width="3"/>`;
+    body += `<line x1="60" y1="${PAGE_H - 320}" x2="${PAGE_W - 60}" y2="${PAGE_H - 320}" stroke="#8fa8cc" stroke-width="3"/>`;
+  } else if (kind === "two-column") {
+    ruled(56, 60, 660, false);
+    ruled(56, 740, PAGE_W - 60, false);
+    body += `<line x1="700" y1="40" x2="700" y2="${PAGE_H - 40}" stroke="#8fa8cc" stroke-width="3"/>`;
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}">${body}</svg>`;
 }
@@ -141,6 +173,11 @@ export default function App() {
   const [data, setData] = useState(loadData);
   const [query, setQuery] = useState("");
   const [savedAt, setSavedAt] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 900);
+  const [tplOpen, setTplOpen] = useState(false);
+  const [pen, setPen] = useState({ width: 1, color: "#1e1e1e", tool: "freedraw" });
+  const importRef = useRef(null);
+  const pdfRef = useRef(null);
   const apiRef = useRef(null);
   const saveTimer = useRef(null);
   const dataRef = useRef(data);
@@ -263,6 +300,108 @@ export default function App() {
 
   const setApi = useCallback((api) => { apiRef.current = api; }, []);
 
+
+  /* ----- quick pen bar ----- */
+  const applyPen = (next) => {
+    const p = { ...pen, ...next };
+    setPen(p);
+    const api = apiRef.current;
+    if (!api) return;
+    api.updateScene({
+      appState: { currentItemStrokeWidth: p.width, currentItemStrokeColor: p.color },
+    });
+    api.setActiveTool({ type: p.tool });
+  };
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+
+  const fitPage = () => {
+    const api = apiRef.current;
+    if (!api) return;
+    const els = api.getSceneElements();
+    const bg = els.find((e) => e.id === "tpl-bg" || e.id.startsWith("pdf-bg"));
+    api.scrollToContent(bg ? [bg] : els, { fitToViewport: true, viewportZoomFactor: 0.95, animate: true });
+  };
+
+  /* ----- backup export / import ----- */
+  const exportBackup = () => {
+    const blob = new Blob([JSON.stringify(dataRef.current, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `excalinotes-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const importBackup = async (file) => {
+    try {
+      const d = JSON.parse(await file.text());
+      if (!Array.isArray(d.notebooks) || !d.notebooks.length) throw new Error("bad file");
+      for (const nb of d.notebooks) for (const pg of nb.pages || []) pg.scene = normalizeScene(pg.scene);
+      const replace = confirm("Replace ALL current notes with this backup?\nOK = replace, Cancel = merge (add as extra notebooks)");
+      update((cur) => {
+        if (replace) return { notebooks: d.notebooks, activeNotebook: d.notebooks[0].id, activePage: d.notebooks[0].pages[0]?.id };
+        const ids = new Set(cur.notebooks.map((n) => n.id));
+        for (const nb of d.notebooks) { if (ids.has(nb.id)) nb.id = uid(); cur.notebooks.push(nb); }
+        return cur;
+      });
+      alert("Backup imported.");
+    } catch { alert("That file is not a valid ExcaliNotes backup."); }
+  };
+
+  /* ----- PDF import: render pages to images, annotate on top ----- */
+  const importPdf = async (file) => {
+    try {
+      const pdfjs = await import("pdfjs-dist");
+      const workerUrl = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
+      pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+      const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+      const count = Math.min(doc.numPages, 30);
+      if (doc.numPages > 30) alert(`PDF has ${doc.numPages} pages; importing first 30.`);
+      const pages = [];
+      for (let i = 1; i <= count; i++) {
+        const pg = await doc.getPage(i);
+        const vp = pg.getViewport({ scale: 1 });
+        const scale = PAGE_W / vp.width;
+        const viewport = pg.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width; canvas.height = viewport.height;
+        await pg.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+        const dataURL = canvas.toDataURL("image/jpeg", 0.85);
+        const fileId = "pdf-" + uid();
+        const h = Math.round(viewport.height);
+        pages.push({
+          id: uid(), title: `${file.name.replace(/\.pdf$/i, "")} p${i}`, template: "blank", updated: Date.now(),
+          scene: {
+            elements: [{
+              id: "pdf-bg-" + i, type: "image", x: 0, y: 0, width: PAGE_W, height: h,
+              angle: 0, strokeColor: "transparent", backgroundColor: "transparent", fillStyle: "solid",
+              strokeWidth: 1, strokeStyle: "solid", roughness: 0, opacity: 100, groupIds: [], frameId: null,
+              roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null,
+              updated: Date.now(), link: null, locked: true, fileId, status: "saved", scale: [1, 1],
+              crop: null, customData: null, index: "a0",
+            }],
+            appState: { viewBackgroundColor: "#ffffff" },
+            files: { [fileId]: { mimeType: "image/jpeg", id: fileId, dataURL, created: Date.now() } },
+          },
+        });
+      }
+      update((d) => {
+        const nb = d.notebooks.find((n) => n.id === notebook.id);
+        nb.pages.push(...pages);
+        d.activePage = pages[0].id;
+        return d;
+      });
+      alert(`Imported ${count} PDF page(s) into "${notebook.name}". Write on top with the pen.`);
+    } catch (e) {
+      console.warn("PDF import failed", e);
+      alert("Could not import that PDF.");
+    }
+  };
+
   /* ----- export ----- */
   const sceneToPngBlob = (scene) =>
     exportToBlob({
@@ -336,8 +475,8 @@ export default function App() {
 
   return (
     <div className="layout">
-      <aside className="sidebar">
-        <div className="brand">✏️ ExcaliNotes</div>
+      <aside className={"sidebar" + (sidebarOpen ? "" : " hidden")}>
+        <div className="brand">✏️ ExcaliNotes <button className="icon-btn" onClick={() => setSidebarOpen(false)} title="Hide sidebar">⟨</button></div>
         <input
           className="search"
           placeholder="Search notebooks, pages, typed text…"
@@ -398,6 +537,15 @@ export default function App() {
             ))}
         </ul>
 
+        <div className="side-actions">
+          <button onClick={exportBackup}>⬇ Backup</button>
+          <button onClick={() => importRef.current?.click()}>⬆ Restore</button>
+          <button onClick={() => pdfRef.current?.click()}>📕 Import PDF</button>
+          <input ref={importRef} type="file" accept="application/json,.json" hidden
+            onChange={(e) => { if (e.target.files[0]) importBackup(e.target.files[0]); e.target.value = ""; }} />
+          <input ref={pdfRef} type="file" accept="application/pdf,.pdf" hidden
+            onChange={(e) => { if (e.target.files[0]) importPdf(e.target.files[0]); e.target.value = ""; }} />
+        </div>
         <div className="side-foot">
           {savedAt ? `Autosaved ${savedAt.toLocaleTimeString()}` : "Autosave on"}
         </div>
@@ -405,19 +553,31 @@ export default function App() {
 
       <main className="main">
         <div className="toolbar">
+          {!sidebarOpen && (
+            <button onClick={() => setSidebarOpen(true)} title="Show notebooks">☰</button>
+          )}
           <strong>
             {notebook.name} / {page.title}
           </strong>
-          <label>
-            Template{" "}
-            <select value={page.template} onChange={(e) => setTemplate(e.target.value)}>
-              <option value="blank">Blank</option>
-              <option value="lined">Lined</option>
-              <option value="grid">Grid</option>
-              <option value="dotted">Dotted</option>
-            </select>
-          </label>
+          <div className="tpl-wrap">
+            <button onClick={() => setTplOpen((o) => !o)}>
+              📐 {TEMPLATES.find((t) => t.kind === page.template)?.label || page.template} ▾
+            </button>
+            {tplOpen && (
+              <div className="tpl-menu">
+                {TEMPLATES.map((t) => (
+                  <button key={t.kind} className={t.kind === page.template ? "active" : ""}
+                    onClick={() => { setTemplate(t.kind); setTplOpen(false); }}>
+                    <span className={"tpl-thumb tpl-" + t.kind} />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <span className="spacer" />
+          <button onClick={fitPage} title="Fit whole page on screen">⛶ Fit page</button>
+          <button onClick={toggleFullscreen} title="Fullscreen">🖥 Fullscreen</button>
           <button onClick={exportPng}>⬇ Page PNG</button>
           <button onClick={exportPdf}>⬇ Notebook PDF</button>
         </div>
@@ -428,6 +588,30 @@ export default function App() {
             initialData={initialData}
             onChange={onCanvasChange}
           />
+          <div className="penbar">
+            {[0.5, 1, 2, 4].map((w) => (
+              <button key={w} title={`Pen ${w === 0.5 ? "extra thin" : w}`}
+                className={pen.tool === "freedraw" && pen.width === w ? "active" : ""}
+                onClick={() => applyPen({ width: w, tool: "freedraw" })}>
+                <span className="pen-dot" style={{ width: 4 + w * 3, height: 4 + w * 3 }} />
+              </button>
+            ))}
+            <span className="pen-sep" />
+            {["#1e1e1e", "#1971c2", "#e03131", "#2f9e44", "#f08c00"].map((c) => (
+              <button key={c} title={c}
+                className={pen.tool === "freedraw" && pen.color === c ? "active" : ""}
+                onClick={() => applyPen({ color: c, tool: "freedraw" })}>
+                <span className="color-dot" style={{ background: c }} />
+              </button>
+            ))}
+            <span className="pen-sep" />
+            <button title="Eraser" className={pen.tool === "eraser" ? "active" : ""}
+              onClick={() => applyPen({ tool: "eraser" })}>🧽</button>
+            <button title="Hand (move page)" className={pen.tool === "hand" ? "active" : ""}
+              onClick={() => applyPen({ tool: "hand" })}>✋</button>
+            <button title="Select" className={pen.tool === "selection" ? "active" : ""}
+              onClick={() => applyPen({ tool: "selection" })}>↖</button>
+          </div>
         </div>
       </main>
     </div>
