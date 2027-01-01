@@ -1,0 +1,49 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+.layout { display: flex; height: 100%; }
+
+.sidebar {
+  width: 280px; flex: 0 0 280px; display: flex; flex-direction: column;
+  background: #171a21; color: #e8eaf0; padding: 14px; gap: 10px; overflow-y: auto;
+}
+.brand { font-size: 20px; font-weight: 700; }
+.search {
+  width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid #333a48;
+  background: #22262f; color: inherit; outline: none;
+}
+.side-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #9aa3b2; margin-top: 6px;
+}
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.list li {
+  display: flex; align-items: center; gap: 4px; padding: 8px 9px; border-radius: 9px; cursor: pointer;
+}
+.list li:hover { background: #22262f; }
+.list li.active { background: #2c3a5e; }
+.list .grow { flex: 1; display: flex; flex-direction: column; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.list small { color: #9aa3b2; font-size: 11px; }
+.list button, .side-head button {
+  background: transparent; border: 0; color: #c6ccd8; cursor: pointer; font-size: 14px; padding: 3px 5px; border-radius: 6px;
+}
+.list button:hover, .side-head button:hover { background: #333a48; }
+.muted { color: #9aa3b2; cursor: default; }
+.side-foot { margin-top: auto; font-size: 12px; color: #9aa3b2; }
+
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.toolbar {
+  display: flex; align-items: center; gap: 14px; padding: 9px 14px;
+  background: #f4f5f8; border-bottom: 1px solid #e2e4ea; font-size: 14px;
+}
+.toolbar .spacer { flex: 1; }
+.toolbar button, .toolbar select {
+  padding: 7px 12px; border-radius: 8px; border: 1px solid #cfd3dd; background: #fff; cursor: pointer; font-size: 13px;
+}
+.toolbar button:hover { background: #eceef4; }
+.canvas { flex: 1; min-height: 0; }
+.empty { padding: 40px; }
+
+@media (max-width: 760px) {
+  .sidebar { width: 190px; flex-basis: 190px; }
+}

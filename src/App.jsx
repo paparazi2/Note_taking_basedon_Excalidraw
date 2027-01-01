@@ -1,0 +1,375 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
+import { jsPDF } from "jspdf";
+
+const STORE_KEY = "excalinotes-v1";
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+/* ---------- page templates (one locked SVG background element) ---------- */
+const PAGE_W = 1400;
+const PAGE_H = 1980; // ~A4 ratio
+
+function templateSvg(kind) {
+  const line = "#c9d4e8";
+  let body = `<rect width="${PAGE_W}" height="${PAGE_H}" fill="#ffffff"/>`;
+  if (kind === "lined") {
+    for (let y = 120; y < PAGE_H - 40; y += 56)
+      body += `<line x1="60" y1="${y}" x2="${PAGE_W - 60}" y2="${y}" stroke="${line}" stroke-width="2"/>`;
+    body += `<line x1="110" y1="0" x2="110" y2="${PAGE_H}" stroke="#f3b8b8" stroke-width="2"/>`;
+  } else if (kind === "grid") {
+    for (let x = 40; x < PAGE_W; x += 40)
+      body += `<line x1="${x}" y1="0" x2="${x}" y2="${PAGE_H}" stroke="${line}" stroke-width="1"/>`;
+    for (let y = 40; y < PAGE_H; y += 40)
+      body += `<line x1="0" y1="${y}" x2="${PAGE_W}" y2="${y}" stroke="${line}" stroke-width="1"/>`;
+  } else if (kind === "dotted") {
+    for (let x = 60; x < PAGE_W; x += 48)
+      for (let y = 60; y < PAGE_H; y += 48)
+        body += `<circle cx="${x}" cy="${y}" r="3" fill="#a9bcd8"/>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}">${body}</svg>`;
+}
+
+function templateScene(kind) {
+  if (kind === "blank") return { elements: [], files: {} };
+  const fileId = "tpl-" + kind;
+  const dataURL =
+    "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(templateSvg(kind))));
+  return {
+    elements: [
+      {
+        id: "tpl-bg",
+        type: "image",
+        x: 0,
+        y: 0,
+        width: PAGE_W,
+        height: PAGE_H,
+        angle: 0,
+        strokeColor: "transparent",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 1,
+        strokeStyle: "solid",
+        roughness: 0,
+        opacity: 100,
+        groupIds: [],
+        frameId: null,
+        roundness: null,
+        seed: 1,
+        version: 1,
+        versionNonce: 1,
+        isDeleted: false,
+        boundElements: null,
+        updated: Date.now(),
+        link: null,
+        locked: true,
+        fileId,
+        status: "saved",
+        scale: [1, 1],
+        crop: null,
+      },
+    ],
+    files: {
+      [fileId]: { mimeType: "image/svg+xml", id: fileId, dataURL, created: Date.now() },
+    },
+  };
+}
+
+function newPage(title = "Untitled page", template = "lined") {
+  const t = templateScene(template);
+  return {
+    id: uid(),
+    title,
+    template,
+    updated: Date.now(),
+    scene: { elements: t.elements, appState: { viewBackgroundColor: "#ffffff" }, files: t.files },
+  };
+}
+
+function seedData() {
+  const nb = { id: uid(), name: "My Notebook", created: Date.now(), pages: [newPage("Page 1")] };
+  return { notebooks: [nb], activeNotebook: nb.id, activePage: nb.pages[0].id };
+}
+
+function loadData() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d.notebooks?.length) return d;
+    }
+  } catch {}
+  return seedData();
+}
+
+const pageText = (page) =>
+  (page.scene?.elements || [])
+    .filter((e) => e.type === "text" && !e.isDeleted)
+    .map((e) => e.text || "")
+    .join(" ")
+    .toLowerCase();
+
+export default function App() {
+  const [data, setData] = useState(loadData);
+  const [query, setQuery] = useState("");
+  const [savedAt, setSavedAt] = useState(null);
+  const apiRef = useRef(null);
+  const saveTimer = useRef(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  const notebook = data.notebooks.find((n) => n.id === data.activeNotebook) || data.notebooks[0];
+  const page = notebook?.pages.find((p) => p.id === data.activePage) || notebook?.pages[0];
+
+  /* autosave whole store (debounced) */
+  useEffect(() => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(dataRef.current));
+        setSavedAt(new Date());
+      } catch (e) {
+        console.warn("Autosave failed (storage full?)", e);
+      }
+    }, 600);
+  }, [data]);
+
+  const update = (fn) => setData((d) => fn(structuredClone(d)));
+
+  /* ----- notebooks ----- */
+  const addNotebook = () => {
+    const name = prompt("Notebook name?", "New Notebook");
+    if (!name) return;
+    const nb = { id: uid(), name, created: Date.now(), pages: [newPage("Page 1")] };
+    update((d) => {
+      d.notebooks.push(nb);
+      d.activeNotebook = nb.id;
+      d.activePage = nb.pages[0].id;
+      return d;
+    });
+  };
+  const renameNotebook = (nb) => {
+    const name = prompt("Rename notebook", nb.name);
+    if (!name) return;
+    update((d) => {
+      d.notebooks.find((n) => n.id === nb.id).name = name;
+      return d;
+    });
+  };
+  const deleteNotebook = (nb) => {
+    if (data.notebooks.length === 1) return alert("At least one notebook must stay.");
+    if (!confirm(`Delete notebook "${nb.name}" and all its pages?`)) return;
+    update((d) => {
+      d.notebooks = d.notebooks.filter((n) => n.id !== nb.id);
+      if (d.activeNotebook === nb.id) {
+        d.activeNotebook = d.notebooks[0].id;
+        d.activePage = d.notebooks[0].pages[0]?.id;
+      }
+      return d;
+    });
+  };
+
+  /* ----- pages ----- */
+  const addPage = () => {
+    const p = newPage(`Page ${notebook.pages.length + 1}`, page?.template || "lined");
+    update((d) => {
+      d.notebooks.find((n) => n.id === notebook.id).pages.push(p);
+      d.activePage = p.id;
+      return d;
+    });
+  };
+  const renamePage = (p) => {
+    const title = prompt("Rename page", p.title);
+    if (!title) return;
+    update((d) => {
+      d.notebooks.find((n) => n.id === notebook.id).pages.find((x) => x.id === p.id).title = title;
+      return d;
+    });
+  };
+  const deletePage = (p) => {
+    if (notebook.pages.length === 1) return alert("A notebook needs at least one page.");
+    if (!confirm(`Delete page "${p.title}"?`)) return;
+    update((d) => {
+      const nb = d.notebooks.find((n) => n.id === notebook.id);
+      nb.pages = nb.pages.filter((x) => x.id !== p.id);
+      if (d.activePage === p.id) d.activePage = nb.pages[0].id;
+      return d;
+    });
+  };
+  const setTemplate = (kind) => {
+    if (!page || kind === page.template) return;
+    const api = apiRef.current;
+    if (!api) return;
+    const els = api.getSceneElements().filter((e) => e.id !== "tpl-bg");
+    const t = templateScene(kind);
+    api.updateScene({ elements: [...t.elements, ...els] });
+    if (Object.keys(t.files).length) api.addFiles(Object.values(t.files));
+    update((d) => {
+      d.notebooks.find((n) => n.id === notebook.id).pages.find((x) => x.id === page.id).template = kind;
+      return d;
+    });
+  };
+
+  /* ----- canvas change -> save scene into store ----- */
+  const onCanvasChange = (elements, appState, files) => {
+    if (!page) return;
+    const { collaborators, ...restAppState } = appState;
+    setData((d) => {
+      const nb = d.notebooks.find((n) => n.id === d.activeNotebook);
+      const p = nb?.pages.find((x) => x.id === d.activePage);
+      if (!p) return d;
+      p.scene = { elements, appState: restAppState, files };
+      p.updated = Date.now();
+      return { ...d };
+    });
+  };
+
+  /* ----- export ----- */
+  const sceneToPngBlob = (scene) =>
+    exportToBlob({
+      elements: scene.elements,
+      appState: { ...scene.appState, exportBackground: true },
+      files: scene.files,
+      mimeType: "image/png",
+    });
+
+  const exportPng = async () => {
+    const blob = await sceneToPngBlob(page.scene);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${notebook.name} - ${page.title}.png`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const exportPdf = async () => {
+    const pdf = new jsPDF({ unit: "mm", format: "a4" });
+    for (let i = 0; i < notebook.pages.length; i++) {
+      const blob = await sceneToPngBlob(notebook.pages[i].scene);
+      const url = await new Promise((res) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.readAsDataURL(blob);
+      });
+      if (i > 0) pdf.addPage();
+      pdf.addImage(url, "PNG", 10, 10, 190, 277, undefined, "FAST");
+    }
+    pdf.save(`${notebook.name}.pdf`);
+  };
+
+  /* ----- search ----- */
+  const q = query.trim().toLowerCase();
+  const visibleNotebooks = useMemo(() => {
+    if (!q) return data.notebooks;
+    return data.notebooks.filter(
+      (nb) =>
+        nb.name.toLowerCase().includes(q) ||
+        nb.pages.some((p) => p.title.toLowerCase().includes(q) || pageText(p).includes(q))
+    );
+  }, [data, q]);
+
+  if (!notebook || !page) return <div className="empty">Loading…</div>;
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand">✏️ ExcaliNotes</div>
+        <input
+          className="search"
+          placeholder="Search notebooks, pages, typed text…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+
+        <div className="side-head">
+          <span>Notebooks</span>
+          <button onClick={addNotebook} title="New notebook">＋</button>
+        </div>
+        <ul className="list">
+          {visibleNotebooks.map((nb) => (
+            <li key={nb.id} className={nb.id === notebook.id ? "active" : ""}>
+              <span
+                className="grow"
+                onClick={() =>
+                  update((d) => {
+                    d.activeNotebook = nb.id;
+                    d.activePage = nb.pages[0]?.id;
+                    return d;
+                  })
+                }
+                onDoubleClick={() => renameNotebook(nb)}
+              >
+                📓 {nb.name}
+                <small>{nb.pages.length} pages</small>
+              </span>
+              <button onClick={() => renameNotebook(nb)} title="Rename">✎</button>
+              <button onClick={() => deleteNotebook(nb)} title="Delete">🗑</button>
+            </li>
+          ))}
+          {visibleNotebooks.length === 0 && <li className="muted">No match</li>}
+        </ul>
+
+        <div className="side-head">
+          <span>Pages — {notebook.name}</span>
+          <button onClick={addPage} title="New page">＋</button>
+        </div>
+        <ul className="list pages">
+          {notebook.pages
+            .filter(
+              (p) => !q || p.title.toLowerCase().includes(q) || pageText(p).includes(q) || notebook.name.toLowerCase().includes(q)
+            )
+            .map((p) => (
+              <li key={p.id} className={p.id === page.id ? "active" : ""}>
+                <span
+                  className="grow"
+                  onClick={() => update((d) => ((d.activePage = p.id), d))}
+                  onDoubleClick={() => renamePage(p)}
+                >
+                  📄 {p.title}
+                  <small>{new Date(p.updated).toLocaleDateString()}</small>
+                </span>
+                <button onClick={() => renamePage(p)} title="Rename">✎</button>
+                <button onClick={() => deletePage(p)} title="Delete">🗑</button>
+              </li>
+            ))}
+        </ul>
+
+        <div className="side-foot">
+          {savedAt ? `Autosaved ${savedAt.toLocaleTimeString()}` : "Autosave on"}
+        </div>
+      </aside>
+
+      <main className="main">
+        <div className="toolbar">
+          <strong>
+            {notebook.name} / {page.title}
+          </strong>
+          <label>
+            Template{" "}
+            <select value={page.template} onChange={(e) => setTemplate(e.target.value)}>
+              <option value="blank">Blank</option>
+              <option value="lined">Lined</option>
+              <option value="grid">Grid</option>
+              <option value="dotted">Dotted</option>
+            </select>
+          </label>
+          <span className="spacer" />
+          <button onClick={exportPng}>⬇ Page PNG</button>
+          <button onClick={exportPdf}>⬇ Notebook PDF</button>
+        </div>
+        <div className="canvas">
+          <Excalidraw
+            key={page.id}
+            excalidrawAPI={(api) => (apiRef.current = api)}
+            initialData={{
+              elements: page.scene.elements,
+              appState: { ...page.scene.appState, collaborators: new Map() },
+              files: page.scene.files,
+              scrollToContent: true,
+            }}
+            onChange={onCanvasChange}
+          />
+        </div>
+      </main>
+    </div>
+  );
+}
